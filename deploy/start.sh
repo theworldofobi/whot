@@ -5,6 +5,12 @@ export PORT="${PORT:-8080}"
 export WHOT_WS_PORT="${WHOT_WS_PORT:-8082}"
 mkdir -p /app/logs
 
+# If WHOT_DB_PATH points at a mounted volume (e.g. Railway volume at /data),
+# make sure the directory exists before the server tries to open it.
+if [ -n "$WHOT_DB_PATH" ]; then
+  mkdir -p "$(dirname "$WHOT_DB_PATH")"
+fi
+
 # Optional: inject API/WS URLs for frontend (Railway: set PUBLIC_URL or API_BASE/WS_URL)
 if [ -n "$PUBLIC_URL" ]; then
   [ -z "$API_BASE" ] && export API_BASE="$(echo "$PUBLIC_URL" | sed 's#/$##')"
