@@ -1,4 +1,4 @@
-# Generated at runtime from envsubst($PORT). Railway exposes a single PORT.
+# Generated at runtime from envsubst($PORT). The host platform exposes a single PORT.
 events { worker_connections 64; }
 http {
     include       /etc/nginx/mime.types;

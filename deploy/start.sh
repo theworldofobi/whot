@@ -1,17 +1,17 @@
 #!/bin/sh
-# Start Whot server in background, then Nginx on PORT (Railway sets PORT).
+# Start Whot server in background, then Nginx on PORT (the platform sets PORT).
 set -e
 export PORT="${PORT:-8080}"
 export WHOT_WS_PORT="${WHOT_WS_PORT:-8082}"
 mkdir -p /app/logs
 
-# If WHOT_DB_PATH points at a mounted volume (e.g. Railway volume at /data),
+# If WHOT_DB_PATH points at a mounted volume (e.g. a Fly.io volume at /data),
 # make sure the directory exists before the server tries to open it.
 if [ -n "$WHOT_DB_PATH" ]; then
   mkdir -p "$(dirname "$WHOT_DB_PATH")"
 fi
 
-# Optional: inject API/WS URLs for frontend (Railway: set PUBLIC_URL or API_BASE/WS_URL)
+# Optional: inject API/WS URLs for frontend (set PUBLIC_URL, or API_BASE/WS_URL directly)
 if [ -n "$PUBLIC_URL" ]; then
   [ -z "$API_BASE" ] && export API_BASE="$(echo "$PUBLIC_URL" | sed 's#/$##')"
   [ -z "$WS_URL" ] && export WS_URL="wss://$(echo "$PUBLIC_URL" | sed -e 's#^https\?://##' -e 's#/$##')/ws"
@@ -26,5 +26,5 @@ cd /app && /app/whot_server --http-port 8081 --ws-port "${WHOT_WS_PORT}" --stati
 WHOT_PID=$!
 
 # Substitute PORT into Nginx config and run Nginx in foreground
-envsubst '${PORT}' < /app/nginx.railway.conf.template > /tmp/nginx.conf
+envsubst '${PORT}' < /app/nginx.conf.template > /tmp/nginx.conf
 exec nginx -c /tmp/nginx.conf -g 'daemon off;'

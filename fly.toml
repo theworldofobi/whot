@@ -1,0 +1,40 @@
+# Fly.io deploy config for the Whot game server.
+# Rename `app` below (it must be globally unique) before first `fly launch`/`fly deploy`.
+app = "whot-game"
+primary_region = "iad"
+
+[build]
+
+[env]
+  PORT = "8080"
+  WHOT_DB_PATH = "/data/whot.db"
+
+# Persistent volume for the SQLite DB, so leaderboard/game history survive deploys.
+# Create it once per region before the first deploy:
+#   fly volumes create whot_data --region iad --size 1
+[mounts]
+  source = "whot_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  # Keep this at 1 while the app uses local SQLite + in-process game state.
+  # Scaling beyond one machine (or adding regions) splits games across
+  # instances that don't share state, same failure mode as the earlier
+  # Railway multi-region bug: a game created on one machine won't be found
+  # when the WebSocket join lands on another.
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/api/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

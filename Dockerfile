@@ -1,4 +1,4 @@
-# Multi-stage build for Whot game server (Railway / single PORT)
+# Multi-stage build for Whot game server (Fly.io / single PORT)
 # Build stage: compile C++ server
 FROM ubuntu:22.04 AS builder
 
@@ -46,7 +46,7 @@ COPY --from=builder /whot_server /app/whot_server
 COPY --from=builder /web /app/web
 
 # Nginx config template (PORT substituted at startup), runtime config template, and start script
-COPY deploy/nginx.railway.conf.template /app/nginx.railway.conf.template
+COPY deploy/nginx.conf.template /app/nginx.conf.template
 COPY deploy/runtime-config.injected.js.template /app/runtime-config.injected.js.template
 COPY deploy/start.sh /app/start.sh
 

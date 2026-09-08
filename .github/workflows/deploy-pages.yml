@@ -33,8 +33,8 @@ jobs:
           WHOT_API_BASE: ${{ vars.WHOT_API_BASE }}
           WHOT_WS_URL: ${{ vars.WHOT_WS_URL }}
         run: |
-          API_BASE="${WHOT_API_BASE:-https://whot-production.up.railway.app}"
-          WS_URL="${WHOT_WS_URL:-wss://whot-production.up.railway.app/ws}"
+          API_BASE="${WHOT_API_BASE:-https://whot-game.fly.dev}"
+          WS_URL="${WHOT_WS_URL:-wss://whot-game.fly.dev/ws}"
           cat > web/js/runtime-config.js <<EOF
           window.WHOT_CONFIG = {
             apiBase: "${API_BASE}",
