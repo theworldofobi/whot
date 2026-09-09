@@ -1,8 +1,8 @@
 #include "../../include/Utils/Random.hpp"
 #include <random>
 #include <sstream>
-#include <iomanip>
-#include <chrono>
+// #include <iomanip>
+// #include <chrono>
 
 namespace whot::utils {
 
@@ -33,7 +33,7 @@ std::string Random::generateId(size_t length) {
     static const char chars[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     std::string out;
     out.reserve(length);
-    for (size_t i = 0; i < length; ++i)
+    for (size_t i{}; i < length; ++i)
         out += chars[nextInt(0, static_cast<int>(sizeof(chars) - 2))];
     return out;
 }
@@ -42,7 +42,7 @@ std::string Random::generateGameCode(size_t length) {
     static const char chars[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     std::string out;
     out.reserve(length);
-    for (size_t i = 0; i < length; ++i)
+    for (size_t i{}; i < length; ++i)
         out += chars[nextInt(0, static_cast<int>(sizeof(chars) - 2))];
     return out;
 }
@@ -52,7 +52,7 @@ std::string Random::generateUUID() {
     oss << std::hex;
     std::uniform_int_distribution<int> nibble(0, 15);
     auto putHex = [&](int digits) {
-        for (int i = 0; i < digits; ++i)
+        for (int i{}; i < digits; ++i)
             oss << nibble(generator_);
     };
     putHex(8);  oss << '-';

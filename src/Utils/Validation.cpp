@@ -61,7 +61,7 @@ const std::vector<ValidationError>& ValidationResult::getErrors() const {
 
 std::string ValidationResult::getErrorMessage() const {
     std::ostringstream oss;
-    for (size_t i = 0; i < errors_.size(); ++i) {
+    for (size_t i{}; i < errors_.size(); ++i) {
         if (i > 0) oss << "; ";
         oss << errors_[i].field;
         if (!errors_[i].message.empty()) oss << ": " << errors_[i].message;
