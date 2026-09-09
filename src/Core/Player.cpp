@@ -16,8 +16,7 @@ Player::Player(const std::string& id, const std::string& name, PlayerType type)
     , lastActionTime_(std::chrono::steady_clock::now())
     , gamesPlayed_(0)
     , gamesWon_(0)
-{
-}
+{}
 
 std::string Player::getId() const { return id_; }
 std::string Player::getName() const { return name_; }

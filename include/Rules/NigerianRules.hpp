@@ -1,9 +1,10 @@
 #ifndef WHOT_RULES_NIGERIAN_RULES_HPP
 #define WHOT_RULES_NIGERIAN_RULES_HPP
 
-#include "Core/Card.hpp"
-#include "Core/Player.hpp"
-#include "Core/Hand.hpp"
+#include "../Core/Card.hpp"
+#include "../Core/Player.hpp"
+#include "../Core/Hand.hpp"
+
 #include <vector>
 #include <string>
 #include <optional>

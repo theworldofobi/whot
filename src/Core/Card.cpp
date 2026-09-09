@@ -32,9 +32,7 @@ namespace whot::core {
 
     bool Card::canPlayOn(const Card& callCard) const
     {
-        // Whot cards can play on anything (guide: "Whot cards can play on anything")
         if (isWhotCard()) return true;
-        // Otherwise match suit OR number (guide: "Match suit OR match number")
         return matchesSuit(callCard.suit_) || matchesValue(callCard.value_);
     }
     
