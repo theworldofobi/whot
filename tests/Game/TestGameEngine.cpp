@@ -78,4 +78,45 @@ TEST(TestGameEngine, EventCallback) {
     EXPECT_TRUE(fired);
 }
 
+// Regression: playing a Whot card must actually demand the chosen suit, so the
+// next player can play a card matching it even though the call card itself
+// (now the Whot card) matches no real suit or number.
+TEST(TestGameEngine, PlayWhotCard_AppliesChosenSuit_ForNextPlay) {
+    auto state = makeGameStateWithPlayers(2);
+    GameEngine engine(std::move(state));
+    engine.startNewRound();
+
+    GameState* st = engine.getState();
+    core::Player* current = st->getCurrentPlayer();
+    ASSERT_NE(current, nullptr);
+
+    current->getHand().addCard(std::make_unique<core::Card>(core::Suit::WHOT, core::CardValue::TWENTY));
+    size_t whotIndex = current->getHand().size() - 1;
+    st->setCallCard(std::make_unique<core::Card>(core::Suit::CIRCLE, core::CardValue::THREE));
+
+    GameAction action;
+    action.type = ActionType::PLAY_CARD;
+    action.playerId = current->getId();
+    action.cardIndex = whotIndex;
+    action.chosenSuit = core::Suit::BLOCK;
+
+    ActionResult r = engine.processAction(action);
+    ASSERT_TRUE(r.success);
+    ASSERT_TRUE(st->getDemandedSuit().has_value());
+    EXPECT_EQ(*st->getDemandedSuit(), core::Suit::BLOCK);
+
+    core::Player* next = st->getCurrentPlayer();
+    ASSERT_NE(next, nullptr);
+    ASSERT_NE(next->getId(), current->getId());
+    next->getHand().addCard(std::make_unique<core::Card>(core::Suit::BLOCK, core::CardValue::ELEVEN));
+    size_t blockIndex = next->getHand().size() - 1;
+
+    GameAction action2;
+    action2.type = ActionType::PLAY_CARD;
+    action2.playerId = next->getId();
+    action2.cardIndex = blockIndex;
+    ActionResult r2 = engine.processAction(action2);
+    EXPECT_TRUE(r2.success) << r2.message;
+}
+
 } // namespace whot::game

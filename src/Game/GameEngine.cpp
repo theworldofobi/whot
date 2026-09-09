@@ -151,7 +151,7 @@ ActionResult GameEngine::handlePlayCard(const GameAction& action) {
     state_->setCallCard(std::make_unique<core::Card>(card.getSuit(), card.getValue()));
     state_->clearDemandedSuit();
 
-    executeSpecialCard(card, player);
+    executeSpecialCard(card, player, action.chosenSuit);
 
     r.affectedPlayerIds.push_back(action.playerId);
     r.success = true;
@@ -233,7 +233,8 @@ void GameEngine::emitEvent(const std::string& eventType, const std::string& even
         for (const auto& cb : it->second) cb(eventType, eventData);
 }
 
-void GameEngine::executeSpecialCard(const core::Card& card, core::Player* player) {
+void GameEngine::executeSpecialCard(const core::Card& card, core::Player* player,
+                                    std::optional<core::Suit> chosenSuit) {
     (void)player;
     core::SpecialAbility ab = card.getSpecialAbility();
     core::CardValue val = card.getValue();
@@ -265,7 +266,10 @@ void GameEngine::executeSpecialCard(const core::Card& card, core::Player* player
         return;
     }
     if (ab == core::SpecialAbility::WHOT_CARD) {
-        if (state_) state_->clearDemandedSuit();
+        if (state_) {
+            if (chosenSuit.has_value()) state_->setDemandedSuit(chosenSuit.value());
+            else state_->clearDemandedSuit();
+        }
     }
 }
 
