@@ -19,14 +19,22 @@ primary_region = "iad"
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "stop"
+  # Scale-to-zero was cheaper but start.sh wasn't forwarding shutdown
+  # signals to whot_server (only nginx got them), so every autostop left
+  # whot_server holding the SQLite file on /data open. Fly couldn't unmount
+  # the volume, retried, then hard-rebooted the VM -- which shows up as the
+  # slow, unclean restarts (fsck/journal recovery on boot) seen in `fly
+  # logs`. start.sh now forwards signals to both processes, so autostop is
+  # safe again if you want to re-enable it later; for now this stays
+  # always-on to avoid the cold-start latency entirely.
+  auto_stop_machines = "off"
   auto_start_machines = true
   # Keep this at 1 while the app uses local SQLite + in-process game state.
   # Scaling beyond one machine (or adding regions) splits games across
   # instances that don't share state, same failure mode as the earlier
   # Railway multi-region bug: a game created on one machine won't be found
   # when the WebSocket join lands on another.
-  min_machines_running = 0
+  min_machines_running = 1
 
   [[http_service.checks]]
     interval = "30s"
