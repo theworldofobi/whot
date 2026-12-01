@@ -5,7 +5,7 @@ whot/
 ├── CMakeLists.txt              Build system entry point (CMake 3.15+, C++20)
 ├── Makefile                    Convenience targets: build, test, run, docs, format, lint
 ├── Dockerfile                  Multi-stage build: builder (Ubuntu 22.04) -> runtime + Nginx
-├── railway.json                Railway.app deployment config (V2 runtime, 1 replica)
+├── fly.toml                    Fly.io deployment config (1 machine, persistent volume)
 ├── README.md                   Quick-start guide and architecture notes
 │
 ├── include/                    Public C++ headers (27 files across 7 modules)
@@ -119,7 +119,7 @@ whot/
 │
 ├── deploy/
 │   ├── start.sh                Container entrypoint: start whot_server then Nginx
-│   ├── nginx.railway.conf.template  Nginx reverse-proxy template; substitutes ${PORT}
+│   ├── nginx.conf.template      Nginx reverse-proxy template; substitutes ${PORT}
 │   └── runtime-config.injected.js.template  Generates window.WHOT_CONFIG from env vars
 │
 ├── scripts/

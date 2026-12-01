@@ -46,6 +46,9 @@ struct WebSocketServer::WsServerImpl {
         server_.set_fail_handler([this](connection_hdl hdl) {
             on_close(hdl);
         });
+        server_.set_pong_handler([this](connection_hdl hdl, std::string) {
+            on_pong(hdl);
+        });
     }
 
     void on_http_request(connection_hdl hdl) {
@@ -213,6 +216,21 @@ private:
                     owner_->sessionManager_->destroySession(sessionId);
             }
         }
+    }
+
+    // A pong is the client's reply to our heartbeat ping. It proves the
+    // connection is alive even when the player hasn't sent anything (e.g.
+    // waiting on another player's turn), so it must count as activity too.
+    void on_pong(connection_hdl hdl) {
+        std::string sessionId;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            auto it = hdl_to_session_.find(hdl);
+            if (it != hdl_to_session_.end()) sessionId = it->second;
+        }
+        if (sessionId.empty()) return;
+        if (owner_ && owner_->sessionManager_)
+            owner_->sessionManager_->updateActivity(sessionId);
     }
 
     void on_message(connection_hdl hdl, WsServer::message_ptr msg) {

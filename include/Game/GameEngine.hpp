@@ -57,7 +57,8 @@ private:
     void emitEvent(const std::string& eventType, const std::string& eventData);
     
     // Special card execution
-    void executeSpecialCard(const core::Card& card, core::Player* player);
+    void executeSpecialCard(const core::Card& card, core::Player* player,
+                            std::optional<core::Suit> chosenSuit = std::nullopt);
     
     // Validation helpers
     bool validateCardPlay(const core::Player* player, 

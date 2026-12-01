@@ -4,7 +4,7 @@
 
 Whot is a production-grade online multiplayer card game server written in C++20. It implements the Nigerian Whot card game with real-time WebSocket gameplay, HTTP REST game management, four-level AI opponents, SQLite persistence, and a static HTML/JavaScript frontend.
 
-The system is deployed as a single Docker container on Railway.app behind an Nginx reverse proxy that unifies HTTP and WebSocket traffic on one port.
+The system is deployed as a single Docker container on Fly.io behind an Nginx reverse proxy that unifies HTTP and WebSocket traffic on one port.
 
 ---
 
@@ -381,9 +381,9 @@ See `README.md` quick-start section.
 
 The multi-stage `Dockerfile` builds the server in an `ubuntu:22.04` builder stage (no build artifacts in the final image), then copies the binary, web assets, Nginx config, and start script into a minimal runtime stage. `deploy/start.sh` starts `whot_server` as a background process, injects `window.WHOT_CONFIG` from environment variables via the runtime-config template, then starts Nginx in the foreground so the container lives until Nginx exits.
 
-### 12.3 Railway
+### 12.3 Fly.io
 
-`railway.json` specifies the Dockerfile builder, one replica in US-West-2, restart on failure (max 10 retries), and `sleepApplication: false`. Railway injects `PORT`; the Nginx config template substitutes it so Nginx binds to the correct port. `PUBLIC_URL`, `API_BASE`, and `WS_URL` environment variables control the frontend endpoint configuration.
+`fly.toml` specifies the Dockerfile builder, one machine (`min_machines_running: 0`, scale-to-zero when idle), an `/api/health` HTTP check, and a persistent volume mounted at `/data` for the SQLite DB (`WHOT_DB_PATH=/data/whot.db`). Fly injects `PORT=8080`; the Nginx config template substitutes it so Nginx binds to the correct port. `PUBLIC_URL`, `API_BASE`, and `WS_URL` environment variables control the frontend endpoint configuration. The app is intentionally pinned to a single machine/region — game rooms live in in-process memory backed by local SQLite, so multiple concurrent instances would split game state across machines that can't see each other.
 
 ---
 
