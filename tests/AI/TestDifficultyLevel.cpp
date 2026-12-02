@@ -13,17 +13,6 @@ TEST(TestDifficultyLevel, CreateStrategy_EachLevel) {
     ASSERT_NE(hard, nullptr);
 }
 
-TEST(TestDifficultyLevel, GetThinkingDelay) {
-    EXPECT_GE(DifficultyConfig::getThinkingDelay(DifficultyLevel::EASY), 0);
-    EXPECT_GE(DifficultyConfig::getThinkingDelay(DifficultyLevel::HARD), 0);
-}
-
-TEST(TestDifficultyLevel, GetRandomnessFactor) {
-    double r = DifficultyConfig::getRandomnessFactor(DifficultyLevel::EASY);
-    EXPECT_GE(r, 0.0);
-    EXPECT_LE(r, 1.0);
-}
-
 TEST(TestDifficultyLevel, ShouldMakeMistakes) {
     bool easy = DifficultyConfig::shouldMakeMistakes(DifficultyLevel::EASY);
     bool hard = DifficultyConfig::shouldMakeMistakes(DifficultyLevel::HARD);

@@ -5,6 +5,7 @@
 #include "../include/AI/AIPlayer.hpp"
 #include "../include/AI/DifficultyLevel.hpp"
 #include "Utils/Random.hpp"
+#include "Utils/Logger.hpp"
 #include "Persistence/Database.hpp"
 #include "Game/GameEngine.hpp"
 #include "Game/GameState.hpp"
@@ -27,7 +28,7 @@ namespace {
 constexpr size_t kMaxPlayerNameLength = 30;
 constexpr size_t kMinGameCodeLength = 4;
 constexpr size_t kMaxGameCodeLength = 12;
-constexpr int kDefaultLobbyStaleSeconds = 1800;
+constexpr int kIdleGameSeconds = 1800;
 
 std::string trim(const std::string& input) {
     size_t start = 0;
@@ -108,6 +109,7 @@ void Application::shutdown()
 
 std::string Application::createGame(const game::GameConfig& gameConfig)
 {
+    cleanupInactiveGames();
     auto state = std::make_unique<game::GameState>(gameConfig);
     std::string gameId = state->getGameId();
     state->initialize();
@@ -166,27 +168,47 @@ void Application::addBotsToGame(const std::string& gameId, int botCount)
 
 void Application::runBotTurnsIfNeeded(const std::string& gameId)
 {
-    const int maxIterations = 50;
+    // High cap: once humans are out, bots play on to the end of the game.
+    const int maxIterations = 1000;
     for (int iter = 0; iter < maxIterations; ++iter) {
         game::GameEngine* engine = getGame(gameId);
-        if (!engine || !engine->getState()) break;
+        if (!engine || !engine->getState()) return;
         game::GameState* state = engine->getState();
-        if (state->getPhase() != game::GamePhase::IN_PROGRESS) break;
+        if (state->getPhase() != game::GamePhase::IN_PROGRESS) return;
         core::Player* current = state->getCurrentPlayer();
-        if (!current || current->getType() == core::PlayerType::HUMAN) break;
+        if (!current || current->getType() == core::PlayerType::HUMAN) return;
         ai::DifficultyLevel level = ai::DifficultyLevel::EASY;
         if (current->getType() == core::PlayerType::AI_MEDIUM) level = ai::DifficultyLevel::MEDIUM;
         else if (current->getType() == core::PlayerType::AI_HARD) level = ai::DifficultyLevel::HARD;
         ai::AIPlayer ai(current->getId(), current->getName(), level);
         game::GameAction action = ai.decideAction(*state);
         game::ActionResult result = engine->processAction(action);
-        if (!result.success) break;
-        broadcastGameState(gameId);
-        state = engine->getState();
-        if (state->getPhase() == game::GamePhase::ROUND_ENDED && !state->checkGameEnd()) {
-            engine->startNewRound();
-            broadcastGameState(gameId);
+        if (!result.success) {
+            LOG_ERROR("Bot " + current->getId() + " stuck in game " + gameId + ": " + result.message);
+            return;
         }
+        afterAction(gameId, *engine);
+    }
+    LOG_ERROR("Bot loop hit its cap in game " + gameId);
+}
+
+void Application::afterAction(const std::string& gameId, game::GameEngine& engine)
+{
+    touchGameActivity(gameId);
+    broadcastGameState(gameId);
+    game::GameState* st = engine.getState();
+    if (gameRepo_) gameRepo_->saveGame(*st);
+    if (st->getPhase() == game::GamePhase::GAME_ENDED && playerRepo_) {
+        auto winnerId = st->getWinnerId();
+        for (core::Player* p : st->getAllPlayers()) {
+            if (p)
+                playerRepo_->updateStats(p->getId(), winnerId && *winnerId == p->getId(), p->getCumulativeScore());
+        }
+    }
+    if (st->getPhase() == game::GamePhase::ROUND_ENDED && !st->checkGameEnd()) {
+        engine.startNewRound();
+        broadcastGameState(gameId);
+        if (gameRepo_) gameRepo_->saveGame(*engine.getState());
     }
 }
 
@@ -243,6 +265,7 @@ void Application::removeGame(const std::string& gameId)
 void Application::handleClientMessage(const std::string& sessionId,
                                       const network::Message& message)
 {
+    std::lock_guard<std::recursive_mutex> lock(actionMutex_);
     using network::MessageType;
     switch (message.type) {
         case MessageType::JOIN_GAME:
@@ -258,7 +281,6 @@ void Application::handleClientMessage(const std::string& sessionId,
         case MessageType::DRAW_CARD:
         case MessageType::DECLARE_LAST_CARD:
         case MessageType::DECLARE_CHECK_UP:
-        case MessageType::CHOOSE_SUIT:
             handleGameAction(sessionId, message);
             break;
         default:
@@ -283,13 +305,17 @@ void Application::setupWebSocketHandlers()
         handleClientMessage(sessionId, msg);
     });
     wsServer_->setDisconnectionHandler([this](const std::string& sessionId) {
+        std::lock_guard<std::recursive_mutex> lock(actionMutex_);
         auto* mgr = wsServer_->getSessionManager();
         if (!mgr) return;
         // Session data is still valid here: handleDisconnection is invoked
         // before destroySession() in the WsServerImpl close path.
         const auto* sess = mgr->getSession(sessionId);
         if (!sess || sess->gameId.empty() || sess->playerId.empty()) return;
-        leaveGame(sess->gameId, sess->playerId);
+        // Keep the seat in a running game so the player can reconnect via JOIN.
+        const game::GameEngine* engine = getGame(sess->gameId);
+        if (engine && engine->getState() && engine->getState()->getPhase() == game::GamePhase::LOBBY)
+            leaveGame(sess->gameId, sess->playerId);
     });
 }
 
@@ -319,8 +345,6 @@ void Application::setupHttpRoutes()
         });
     httpServer_->addRoute(network::HttpMethod::POST, "/api/games/join",
         [this](const network::HttpRequest& r) { return handleJoinByCode(r); });
-    httpServer_->addRoute(network::HttpMethod::POST, "/api/games/cleanup-stale",
-        [this](const network::HttpRequest& r) { return handleCleanupStaleLobbies(r); });
     httpServer_->addRoute(network::HttpMethod::GET, "/api/leaderboard",
         [this](const network::HttpRequest& r) { return handleLeaderboard(r); });
 }
@@ -407,15 +431,8 @@ void Application::handleJoinGame(const std::string& sessionId,
 void Application::handleLeaveGame(const std::string& sessionId,
                                    const network::Message& message)
 {
-    std::string gameId = message.gameId;
-    std::string playerId = message.playerId;
-    if (wsServer_ && wsServer_->getSessionManager()) {
-        const auto* sess = wsServer_->getSessionManager()->getSession(sessionId);
-        if (sess) {
-            if (gameId.empty()) gameId = sess->gameId;
-            if (playerId.empty()) playerId = sess->playerId;
-        }
-    }
+    (void)message;
+    auto [gameId, playerId] = sessionIdentity(sessionId);
     if (!gameId.empty() && !playerId.empty())
         leaveGame(gameId, playerId);
 }
@@ -423,15 +440,8 @@ void Application::handleLeaveGame(const std::string& sessionId,
 void Application::handleStartGame(const std::string& sessionId,
                                    const network::Message& message)
 {
-    std::string gameId = message.gameId;
-    std::string playerId = message.playerId;
-    if (wsServer_ && wsServer_->getSessionManager()) {
-        const auto* sess = wsServer_->getSessionManager()->getSession(sessionId);
-        if (sess) {
-            if (gameId.empty()) gameId = sess->gameId;
-            if (playerId.empty()) playerId = sess->playerId;
-        }
-    }
+    (void)message;
+    auto [gameId, playerId] = sessionIdentity(sessionId);
     game::GameEngine* engine = getGame(gameId);
     if (!engine || !engine->getState() || playerId.empty()) {
         if (wsServer_) {
@@ -489,15 +499,7 @@ void Application::handleStartGame(const std::string& sessionId,
 void Application::handleGameAction(const std::string& sessionId,
                                    const network::Message& message)
 {
-    std::string gameId = message.gameId;
-    std::string playerId = message.playerId;
-    if (wsServer_ && wsServer_->getSessionManager()) {
-        const auto* sess = wsServer_->getSessionManager()->getSession(sessionId);
-        if (sess) {
-            if (gameId.empty()) gameId = sess->gameId;
-            if (playerId.empty()) playerId = sess->playerId;
-        }
-    }
+    auto [gameId, playerId] = sessionIdentity(sessionId);
     game::GameEngine* engine = getGame(gameId);
     if (!engine || playerId.empty()) return;
     game::GameAction action;
@@ -521,10 +523,6 @@ void Application::handleGameAction(const std::string& sessionId,
         case MessageType::DECLARE_CHECK_UP:
             action.type = game::ActionType::DECLARE_CHECK_UP;
             break;
-        case MessageType::CHOOSE_SUIT:
-            action.type = game::ActionType::CHOOSE_SUIT;
-            action.chosenSuit = network::PlayCardPayload::fromJson(message.payload).chosenSuit;
-            break;
         default:
             return;
     }
@@ -543,22 +541,18 @@ void Application::handleGameAction(const std::string& sessionId,
         wsServer_->sendMessage(sessionId, errMsg);
         return;
     }
-    broadcastGameState(gameId);
-    game::GameState* st = engine->getState();
-    if (gameRepo_) gameRepo_->saveGame(*st);
-    if (st && st->getPhase() == game::GamePhase::GAME_ENDED && playerRepo_) {
-        auto winnerId = st->getWinnerId();
-        for (core::Player* p : st->getAllPlayers()) {
-            if (p)
-                playerRepo_->updateStats(p->getId(), winnerId && *winnerId == p->getId(), p->getCumulativeScore());
-        }
-    }
-    if (st && st->getPhase() == game::GamePhase::ROUND_ENDED && !st->checkGameEnd()) {
-        engine->startNewRound();
-        broadcastGameState(gameId);
-        if (gameRepo_) gameRepo_->saveGame(*engine->getState());
-    }
+    afterAction(gameId, *engine);
     runBotTurnsIfNeeded(gameId);
+}
+
+std::pair<std::string, std::string> Application::sessionIdentity(const std::string& sessionId)
+{
+    // Identity comes only from the session bound at JOIN, never from the message,
+    // so a client cannot act as another player by sending their id.
+    if (wsServer_ && wsServer_->getSessionManager())
+        if (const auto* sess = wsServer_->getSessionManager()->getSession(sessionId))
+            return {sess->gameId, sess->playerId};
+    return {};
 }
 
 game::GameEngine* Application::getGame(const std::string& gameId)
@@ -639,12 +633,10 @@ void Application::cleanupInactiveGames()
 {
     std::vector<std::string> staleGameIds;
     const auto now = std::chrono::steady_clock::now();
-    const auto staleFor = std::chrono::seconds(kDefaultLobbyStaleSeconds);
+    const auto staleFor = std::chrono::seconds(kIdleGameSeconds);
     {
         std::lock_guard<std::mutex> lock(gamesMutex_);
         for (const auto& [gid, engine] : activeGames_) {
-            if (!engine || !engine->getState()) continue;
-            if (engine->getState()->getPhase() != game::GamePhase::LOBBY) continue;
             auto it = gameActivity_.find(gid);
             if (it == gameActivity_.end()) continue;
             if (now - it->second >= staleFor)
@@ -657,6 +649,7 @@ void Application::cleanupInactiveGames()
 
 network::HttpResponse Application::handleGetGames(const network::HttpRequest&)
 {
+    std::lock_guard<std::recursive_mutex> lock(actionMutex_);
     std::vector<nlohmann::json> arr;
     {
         std::lock_guard<std::mutex> lock(gamesMutex_);
@@ -678,6 +671,7 @@ network::HttpResponse Application::handleGetGames(const network::HttpRequest&)
 
 network::HttpResponse Application::handleCreateGame(const network::HttpRequest& request)
 {
+    std::lock_guard<std::recursive_mutex> lock(actionMutex_);
     game::GameConfig cfg;
     int botCount = 0;
     try {
@@ -718,15 +712,17 @@ network::HttpResponse Application::handleCreateGame(const network::HttpRequest& 
 
 network::HttpResponse Application::handleGetGame(const std::string& gameId)
 {
+    std::lock_guard<std::recursive_mutex> lock(actionMutex_);
     game::GameEngine* engine = getGame(gameId);
     if (!engine || !engine->getState())
         return network::HttpResponse::notFound("{\"error\":\"Game not found\"}");
-    return network::HttpResponse::json(200, engine->getState()->toJson());
+    return network::HttpResponse::json(200, engine->getState()->toJsonForPlayer(""));
 }
 
 network::HttpResponse Application::handleJoinGameHttp(const std::string& gameId,
                                                        const network::HttpRequest& request)
 {
+    std::lock_guard<std::recursive_mutex> lock(actionMutex_);
     std::string playerName = "Player";
     try {
         if (!request.body.empty()) {
@@ -746,6 +742,7 @@ network::HttpResponse Application::handleJoinGameHttp(const std::string& gameId,
 
 network::HttpResponse Application::handleJoinByCode(const network::HttpRequest& request)
 {
+    std::lock_guard<std::recursive_mutex> lock(actionMutex_);
     std::string gameCode;
     std::string playerName = "Player";
     try {
@@ -778,41 +775,6 @@ void Application::touchGameActivity(const std::string& gameId)
     std::lock_guard<std::mutex> lock(gamesMutex_);
     if (activeGames_.find(gameId) == activeGames_.end()) return;
     gameActivity_[gameId] = std::chrono::steady_clock::now();
-}
-
-network::HttpResponse Application::handleCleanupStaleLobbies(const network::HttpRequest& request)
-{
-    int maxIdleSeconds = kDefaultLobbyStaleSeconds;
-    auto qIt = request.queryParams.find("maxIdleSeconds");
-    if (qIt != request.queryParams.end()) {
-        try {
-            maxIdleSeconds = std::stoi(qIt->second);
-        } catch (...) {}
-    }
-    if (maxIdleSeconds < 60) maxIdleSeconds = 60;
-
-    std::vector<std::string> removed;
-    const auto now = std::chrono::steady_clock::now();
-    const auto staleFor = std::chrono::seconds(maxIdleSeconds);
-    {
-        std::lock_guard<std::mutex> lock(gamesMutex_);
-        for (const auto& [gid, engine] : activeGames_) {
-            if (!engine || !engine->getState()) continue;
-            if (engine->getState()->getPhase() != game::GamePhase::LOBBY) continue;
-            auto it = gameActivity_.find(gid);
-            if (it == gameActivity_.end()) continue;
-            if (now - it->second >= staleFor)
-                removed.push_back(gid);
-        }
-    }
-    for (const auto& gid : removed)
-        removeGame(gid);
-
-    nlohmann::json out;
-    out["removedCount"] = static_cast<int>(removed.size());
-    out["removedGameIds"] = removed;
-    out["maxIdleSeconds"] = maxIdleSeconds;
-    return network::HttpResponse::json(200, out.dump());
 }
 
 network::HttpResponse Application::handleLeaderboard(const network::HttpRequest& request)

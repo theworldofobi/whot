@@ -6,13 +6,8 @@
 #include "Game/RuleEngine.hpp"
 #include "Game/TurnManager.hpp"
 #include <memory>
-#include <functional>
-#include <map>
 
 namespace whot::game {
-
-using GameEventCallback = std::function<void(const std::string& eventType, 
-                                              const std::string& eventData)>;
 
 class GameEngine {
 public:
@@ -28,12 +23,10 @@ public:
     GameState* getState();
     const GameState* getState() const;
     
-    // Event system
-    void registerEventCallback(const std::string& eventType, GameEventCallback callback);
-    void unregisterEventCallback(const std::string& eventType);
-    
     // Validation
     bool isValidAction(const GameAction& action) const;
+    /// Empty when the action is allowed, otherwise a short reason for the player.
+    std::string actionError(const GameAction& action) const;
     std::vector<ActionType> getValidActionsForCurrentPlayer() const;
     
     // Game queries
@@ -45,16 +38,10 @@ private:
     std::unique_ptr<RuleEngine> ruleEngine_;
     std::unique_ptr<TurnManager> turnManager_;
     
-    std::map<std::string, std::vector<GameEventCallback>> eventCallbacks_;
-    
     // Action handlers
     ActionResult handlePlayCard(const GameAction& action);
     ActionResult handleDrawCard(const GameAction& action);
     ActionResult handleDeclaration(const GameAction& action);
-    ActionResult handleSuitChoice(const GameAction& action);
-    
-    // Event dispatching
-    void emitEvent(const std::string& eventType, const std::string& eventData);
     
     // Special card execution
     void executeSpecialCard(const core::Card& card, core::Player* player,
@@ -63,7 +50,6 @@ private:
     // Validation helpers
     bool validateCardPlay(const core::Player* player, 
                           const core::Card& card) const;
-    bool validateTurnTiming(const core::Player* player) const;
 };
 
 } // namespace whot::game

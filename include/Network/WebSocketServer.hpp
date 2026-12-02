@@ -35,6 +35,7 @@ public:
     
     // Session management
     SessionManager* getSessionManager();
+    void handleDisconnection(const std::string& sessionId);  // public so tests can simulate a drop
     
     // Configuration
     void setMaxConnections(size_t max);
@@ -67,7 +68,6 @@ private:
     std::atomic<size_t> messagesReceived_;
 
     void handleConnection(const std::string& sessionId);
-    void handleDisconnection(const std::string& sessionId);
     void handleIncomingMessage(const std::string& sessionId,
                                const std::string& data);
 

@@ -1,5 +1,6 @@
 #include "../../include/Game/RuleEngine.hpp"
 #include "../../include/Core/GameConstants.hpp"
+#include <algorithm>
 
 namespace whot::game {
 
@@ -37,21 +38,14 @@ bool RuleEngine::canPlayCard(const GameState& state,
                              const core::Card& card) const {
     const core::Card* call = state.getCallCard();
     if (!call) return false;
+    if (state.getActivePickCount() > 0) return rules_->canDefendAgainstAttack(*call, card);
     return rules_->canPlayCard(card, *call, player, state.getDemandedSuit());
-}
-
-bool RuleEngine::mustDrawCard(const GameState& state,
-                             const core::Player& player) const {
-    if (state.getActivePickCount() > 0)
-        return !hasDefenseCard(state, player);
-    return !hasPlayableCard(state, player);
 }
 
 int RuleEngine::calculateDrawCount(const GameState& state,
                                     const core::Player& player) const {
-    if (state.getActivePickCount() > 0 && !hasDefenseCard(state, player))
-        return state.getActivePickCount();
-    return 1;
+    (void)player;
+    return std::max(1, state.getActivePickCount());
 }
 
 bool RuleEngine::canDefendAgainstPick(const GameState& state,
@@ -60,15 +54,6 @@ bool RuleEngine::canDefendAgainstPick(const GameState& state,
     (void)attackCard;
     if (state.getActivePickCount() <= 0) return false;
     return hasDefenseCard(state, player);
-}
-
-bool RuleEngine::canDoubleDesk(const GameState& state,
-                              const core::Player& player,
-                              const std::vector<const core::Card*>& cards) const {
-    (void)player;
-    const core::Card* call = state.getCallCard();
-    if (!call) return false;
-    return rules_->validateDoubleDecking(cards, *call);
 }
 
 bool RuleEngine::requiresLastCardDeclaration(const core::Player& player) const {

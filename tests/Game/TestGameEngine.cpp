@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "Game/GameEngine.hpp"
 #include "Game/GameState.hpp"
+#include "AI/AIPlayer.hpp"
 #include "TestHelpers.hpp"
 
 namespace whot::game {
@@ -69,15 +70,6 @@ TEST(TestGameEngine, GetValidActionsForCurrentPlayer_NonEmpty) {
     EXPECT_FALSE(actions.empty());
 }
 
-TEST(TestGameEngine, EventCallback) {
-    auto state = makeGameStateWithPlayers(1);
-    GameEngine engine(std::move(state));
-    bool fired = false;
-    engine.registerEventCallback("round_started", [&fired](const std::string&, const std::string&) { fired = true; });
-    engine.startNewRound();
-    EXPECT_TRUE(fired);
-}
-
 // Regression: playing a Whot card must actually demand the chosen suit, so the
 // next player can play a card matching it even though the call card itself
 // (now the Whot card) matches no real suit or number.
@@ -117,6 +109,97 @@ TEST(TestGameEngine, PlayWhotCard_AppliesChosenSuit_ForNextPlay) {
     action2.cardIndex = blockIndex;
     ActionResult r2 = engine.processAction(action2);
     EXPECT_TRUE(r2.success) << r2.message;
+}
+
+namespace {
+GameAction play(const core::Player* p, size_t idx) {
+    GameAction a;
+    a.type = ActionType::PLAY_CARD;
+    a.playerId = p->getId();
+    a.cardIndex = idx;
+    return a;
+}
+size_t give(core::Player* p, core::Suit s, core::CardValue v) {
+    p->getHand().addCard(std::make_unique<core::Card>(s, v));
+    return p->getHand().size() - 1;
+}
+} // namespace
+
+// Regression (audit #1): a bot facing a demanded suit must play a card of that suit, not try to draw.
+TEST(TestGameEngine, Bot_PlaysDemandedSuit) {
+    auto state = makeGameStateWithPlayers(2);
+    GameEngine engine(std::move(state));
+    engine.startNewRound();
+    GameState* st = engine.getState();
+    core::Player* cur = st->getCurrentPlayer();
+    while (cur->getHand().size() > 0) cur->getHand().playCard(0);
+    give(cur, core::Suit::CIRCLE, core::CardValue::THREE);
+    size_t tri = give(cur, core::Suit::TRIANGLE, core::CardValue::SEVEN);
+    st->setCallCard(std::make_unique<core::Card>(core::Suit::WHOT, core::CardValue::TWENTY));
+    st->setDemandedSuit(core::Suit::TRIANGLE);
+
+    ai::AIPlayer bot(cur->getId(), "Bot", ai::DifficultyLevel::EASY);
+    GameAction a = bot.decideAction(*st);
+    ASSERT_EQ(a.type, ActionType::PLAY_CARD);
+    EXPECT_EQ(a.cardIndex.value(), tri);
+    EXPECT_TRUE(engine.processAction(a).success);
+}
+
+// Regression (audit #2): a pending Pick Two can only be answered with a 2 (or by drawing).
+TEST(TestGameEngine, PickTwo_OnlyATwoDefends) {
+    auto state = makeGameStateWithPlayers(2);
+    GameEngine engine(std::move(state));
+    engine.startNewRound();
+    GameState* st = engine.getState();
+    core::Player* cur = st->getCurrentPlayer();
+    st->setCallCard(std::make_unique<core::Card>(core::Suit::CIRCLE, core::CardValue::TWO));
+    st->setActivePickCount(2);
+    size_t circle4 = give(cur, core::Suit::CIRCLE, core::CardValue::FOUR);
+    ActionResult bad = engine.processAction(play(cur, circle4));
+    EXPECT_FALSE(bad.success);
+    EXPECT_EQ(bad.message, "Must play a 2 or draw");
+    size_t star2 = give(cur, core::Suit::STAR, core::CardValue::TWO);
+    EXPECT_TRUE(engine.processAction(play(cur, star2)).success);
+    EXPECT_EQ(st->getActivePickCount(), 4);
+}
+
+// Holding a 2 does not let you draw just one card to escape a Pick Two.
+TEST(TestGameEngine, PickTwo_DrawTakesFullPenalty) {
+    auto state = makeGameStateWithPlayers(2);
+    GameEngine engine(std::move(state));
+    engine.startNewRound();
+    GameState* st = engine.getState();
+    core::Player* cur = st->getCurrentPlayer();
+    st->setCallCard(std::make_unique<core::Card>(core::Suit::CIRCLE, core::CardValue::TWO));
+    st->setActivePickCount(2);
+    give(cur, core::Suit::STAR, core::CardValue::TWO);
+    size_t before = cur->getHand().size();
+    GameAction draw;
+    draw.type = ActionType::DRAW_CARD;
+    draw.playerId = cur->getId();
+    ASSERT_TRUE(engine.processAction(draw).success);
+    EXPECT_EQ(cur->getHand().size(), before + 2);
+    EXPECT_EQ(st->getActivePickCount(), 0);
+}
+
+// Regression (audit #3): Hold On keeps the turn; the next plain card passes it on.
+TEST(TestGameEngine, HoldOn_SamePlayerGoesAgain) {
+    auto state = makeGameStateWithPlayers(3);
+    GameEngine engine(std::move(state));
+    engine.startNewRound();
+    GameState* st = engine.getState();
+    core::Player* cur = st->getCurrentPlayer();
+    st->setCallCard(std::make_unique<core::Card>(core::Suit::CIRCLE, core::CardValue::THREE));
+    size_t one = give(cur, core::Suit::CIRCLE, core::CardValue::ONE);
+    ASSERT_TRUE(engine.processAction(play(cur, one)).success);
+    EXPECT_EQ(st->getCurrentPlayer(), cur);
+    size_t seven = give(cur, core::Suit::CIRCLE, core::CardValue::SEVEN);
+    ASSERT_TRUE(engine.processAction(play(cur, seven)).success);
+    core::Player* next = st->getCurrentPlayer();
+    ASSERT_NE(next, cur);
+    size_t nextSeven = give(next, core::Suit::CIRCLE, core::CardValue::SEVEN);
+    ASSERT_TRUE(engine.processAction(play(next, nextSeven)).success);
+    EXPECT_NE(st->getCurrentPlayer(), next);
 }
 
 } // namespace whot::game

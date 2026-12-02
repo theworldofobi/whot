@@ -46,6 +46,7 @@ void GameState::startRound() {
     discardPile_.clear();
     callCard_.reset();
     for (auto& p : players_) {
+        if (p) p->getHand().clear();  // fresh 54-card deck each round: old hands would duplicate cards
         if (p && p->getStatus() == core::PlayerStatus::ACTIVE)
             p->resetTurnFlags();
     }
@@ -244,11 +245,19 @@ std::string GameState::toJson() const {
 }
 
 std::string GameState::toJsonForPlayer(const std::string& viewerPlayerId) const {
+    // Other players' ids are reconnect credentials (JOIN with an id reattaches to that seat),
+    // so the viewer only sees their own real id; everyone else is "seat-<index>".
+    auto publicId = [&](const std::string& id) -> std::string {
+        if (id.empty() || id == viewerPlayerId) return id;
+        for (size_t i = 0; i < players_.size(); ++i)
+            if (players_[i] && players_[i]->getId() == id) return "seat-" + std::to_string(i);
+        return "";
+    };
     using json = nlohmann::json;
     json j;
     j["gameId"] = gameId_;
     j["gameCode"] = gameCode_;
-    j["creatorPlayerId"] = creatorPlayerId_;
+    j["creatorPlayerId"] = publicId(creatorPlayerId_);
     j["phase"] = static_cast<int>(phase_);
     j["currentPlayerIndex"] = currentPlayerIndex_;
     j["direction"] = (direction_ == PlayDirection::CLOCKWISE ? "clockwise" : "counter_clockwise");
@@ -258,20 +267,19 @@ std::string GameState::toJsonForPlayer(const std::string& viewerPlayerId) const 
     j["players"] = json::array();
     for (const auto& p : players_) {
         if (!p) continue;
-        if (p->getId() == viewerPlayerId) {
-            j["players"].push_back(json::parse(p->toJson()));
-        } else {
-            json pj = json::parse(p->toJson());
+        json pj = json::parse(p->toJson());
+        if (p->getId() != viewerPlayerId) {
+            pj["id"] = publicId(p->getId());
             pj["hand"] = json::object();
             pj["hand"]["count"] = p->getHand().size();
-            j["players"].push_back(std::move(pj));
         }
+        j["players"].push_back(std::move(pj));
     }
     if (callCard_) j["callCard"] = json::parse(callCard_->toJson());
     j["deckSize"] = deck_.size();
     j["discardPileSize"] = discardPile_.size();
     auto winnerId = getWinnerId();
-    if (winnerId.has_value()) j["winnerId"] = winnerId.value();
+    if (winnerId.has_value()) j["winnerId"] = publicId(winnerId.value());
     return j.dump();
 }
 

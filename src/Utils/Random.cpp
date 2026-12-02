@@ -50,10 +50,13 @@ std::string Random::generateGameCode(size_t length) {
 std::string Random::generateUUID() {
     std::ostringstream oss;
     oss << std::hex;
+    // Player ids double as reconnect credentials: use the OS entropy source, not the
+    // shared 32-bit-seeded mt19937, so they cannot be predicted.
+    std::random_device rd;
     std::uniform_int_distribution<int> nibble(0, 15);
     auto putHex = [&](int digits) {
         for (int i{}; i < digits; ++i)
-            oss << nibble(generator_);
+            oss << nibble(rd);
     };
     putHex(8);  oss << '-';
     putHex(4);  oss << '-';

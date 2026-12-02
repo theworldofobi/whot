@@ -19,16 +19,6 @@ TEST(TestRuleEngine, CanPlayCard_WithCallCard) {
     EXPECT_TRUE(re.canPlayCard(*state, *p, card));
 }
 
-TEST(TestRuleEngine, MustDrawCard_NoPlayable) {
-    auto state = makeGameStateWithPlayers(1);
-    state->startRound();
-    state->setCallCard(std::make_unique<core::Card>(core::Suit::CIRCLE, core::CardValue::FIVE));
-    core::Player* p = state->getCurrentPlayer();
-    p->getHand().addCard(std::make_unique<core::Card>(core::Suit::TRIANGLE, core::CardValue::SEVEN));
-    RuleEngine re;
-    EXPECT_TRUE(re.mustDrawCard(*state, *p));
-}
-
 TEST(TestRuleEngine, CalculateDrawCount) {
     auto state = makeGameStateWithPlayers(1);
     state->setActivePickCount(4);

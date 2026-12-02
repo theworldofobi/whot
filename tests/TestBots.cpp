@@ -3,6 +3,9 @@
 #include "TestHelpers.hpp"
 #include "Core/Player.hpp"
 #include "Game/GameState.hpp"
+#include "Game/GameEngine.hpp"
+#include "AI/AIPlayer.hpp"
+#include <nlohmann/json.hpp>
 
 namespace whot {
 
@@ -60,6 +63,32 @@ TEST(TestBots, NoAutoStart_WithBots) {
     app.addBotsToGame(gameId, 1);
     game::GameEngine* eng = app.getGame(gameId);
     EXPECT_EQ(eng->getState()->getPhase(), game::GamePhase::LOBBY);
+}
+
+// Audit #9: bots and engine together must never produce an action the engine rejects
+// (that is what froze games after a Whot demand or a Hold On).
+TEST(TestBots, FullBotGame_NeverGetsStuck) {
+    for (int game = 0; game < 25; ++game) {
+        game::GameEngine engine(makeGameStateWithPlayers(4));
+        engine.startNewRound();
+        game::GameState* st = engine.getState();
+        for (int round = 0; round < 3; ++round) {
+            int steps = 0;
+            while (st->getPhase() == game::GamePhase::IN_PROGRESS && steps++ < 2000) {
+                const core::Player* cur = st->getCurrentPlayer();
+                ASSERT_NE(cur, nullptr);
+                ai::AIPlayer bot(cur->getId(), cur->getName(), ai::DifficultyLevel::EASY);
+                game::GameAction a = bot.decideAction(*st);
+                game::ActionResult r = engine.processAction(a);
+                ASSERT_TRUE(r.success) << "game " << game << " step " << steps << ": " << r.message;
+            }
+            size_t cards = st->getDeck().size() + nlohmann::json::parse(st->toJson())["discardPileSize"].get<size_t>();
+            for (const core::Player* p : st->getAllPlayers()) cards += p->getHand().size();
+            ASSERT_LE(cards, 54u) << "cards duplicated in game " << game << " round " << round;
+            if (st->getPhase() != game::GamePhase::ROUND_ENDED || st->checkGameEnd()) break;
+            engine.startNewRound();
+        }
+    }
 }
 
 } // namespace whot

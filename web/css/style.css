@@ -198,6 +198,10 @@ main {
     background: transparent;
 }
 
+#player-hand.not-my-turn {
+    opacity: 0.6;
+}
+
 #player-hand {
     display: flex;
     justify-content: center;

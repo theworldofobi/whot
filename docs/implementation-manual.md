@@ -84,7 +84,7 @@ The full Whot deck is 54 cards across five suits with non-contiguous value range
 
 `GameState` holds the full mutable state of one game: active player list, deck, discard pile, call card, demanded suit, direction (clockwise/counter-clockwise), active pick count, and game phase (`WAITING`, `STARTING`, `IN_PROGRESS`, `ROUND_ENDED`, `GAME_ENDED`).
 
-`toJsonForPlayer(playerId)` serialises the state with other players' hand sizes rather than card lists, so the server never leaks opponents' cards.
+`toJsonForPlayer(playerId)` serialises the state with other players' hand sizes rather than card lists, and replaces their ids with `seat-<index>` (a player id is the credential for reconnecting to that seat). `GET /api/games/:id` serves `toJsonForPlayer("")`, so it shows no hands and no real ids.
 
 Key state transitions:
 
@@ -96,30 +96,29 @@ IN_PROGRESS  →[endGame]→  GAME_ENDED
 
 ### 4.2 GameEngine
 
-`GameEngine` owns a `GameState` and a `RuleEngine`. `processAction(action)` dispatches to one of four private handlers:
+`GameEngine` owns a `GameState` and a `RuleEngine`. `processAction(action)` first asks `actionError(action)` for a short reason the action is not allowed ("Not your turn", "Must play CIRCLE or a Whot", …), which is sent back to the client as the error text; otherwise it dispatches to one of three private handlers:
 
 | Handler | Triggered by |
 |---------|-------------|
 | `handlePlayCard` | `PLAY_CARD` action |
 | `handleDrawCard` | `DRAW_CARD` action |
 | `handleDeclaration` | `DECLARE_LAST_CARD`, `DECLARE_CHECK_UP` |
-| `handleSuitChoice` | `CHOOSE_SUIT` |
 
-After a card is played, `executeSpecialCard` applies in-place effects to `GameState` (skip next player, increment pick count, distribute cards, clear demanded suit). Round-end detection and score accumulation happen at the end of `handlePlayCard`.
+After a card is played, `executeSpecialCard` applies in-place effects to `GameState` (suspension skips the next player, picks increment the pick count, General Market deals to everyone else, a Whot card sets the demanded suit). Hold On (1) keeps the turn with the same player: `handlePlayCard` simply does not end the turn. Round-end detection and score accumulation happen at the end of `handlePlayCard`.
 
 ### 4.3 RuleEngine
 
 `RuleEngine` delegates to `NigerianRules` (default). Key methods:
 
-- `canPlayCard(state, player, card)` — validates suit/value match, pick-chain defense rules, and demanded-suit override.
-- `mustDrawCard(state, player)` — true when the active pick count > 0 and the player cannot defend.
-- `calculateDrawCount(state, player)` — returns the accumulated pick count.
+- `canPlayCard(state, player, card)` — while a pick is pending only a matching pick card (2 on 2, 5 on 5) is playable; otherwise demanded suit, then suit/value match.
+- Drawing is allowed any time on your turn.
+- `calculateDrawCount(state, player)` — the accumulated pick count, or 1 when none is pending.
 - `requiresLastCardDeclaration(player)` — true when the player has exactly one card.
 - `requiresCheckUpDeclaration(player)` — true when an opponent is at last card.
 
 ### 4.4 TurnManager
 
-`TurnManager` tracks whose turn it is (via `GameState::getCurrentPlayer`), manages a skip queue, and records a `startTime_` for turn-timer enforcement. `enableMultipleActions()` (used by HOLD_ON) allows the current player to play again before `endTurn()` is called. Action history is capped at 100 entries.
+`TurnManager` answers whose turn it is (via `GameState::getCurrentPlayer`) and advances the turn in `endTurn()`.
 
 ### 4.5 ScoreCalculator
 
@@ -179,11 +178,10 @@ A lightweight embedded HTTP/1.1 server with a route table supporting exact-match
 
 `AIPlayer::decideAction(state)` returns the `GameAction` the bot will take. It:
 
-1. Collects playable cards using `RuleEngine::canPlayCard`.
+1. Collects playable cards using `RuleEngine::canPlayCard` (so it honours demanded suits and pending picks exactly like the engine).
 2. If no card is playable, returns a `DRAW_CARD` action.
 3. Otherwise, delegates card selection to the configured `Strategy`.
 4. If the selected card is a Whot card, calls `chooseSuitForWhotCard` (picks the suit most represented in the bot's remaining hand).
-5. Inserts a configurable thinking delay (0–1500 ms, scaled by difficulty) to avoid instant mechanical play.
 
 ### 7.2 DifficultyLevel
 
@@ -301,20 +299,17 @@ After connecting, the client sends typed JSON messages:
 → DRAW_CARD   {gameId}
 ← CARD_DRAWN + GAME_STATE_UPDATE
 
-→ CHOOSE_SUIT {gameId, suit}
-← GAME_STATE_UPDATE
-
 → LEAVE_GAME  {gameId}
 ← PLAYER_LEFT broadcasts; game deleted if empty
 ```
 
 ### 9.3 Bot execution
 
-After every human action, `Application::runBotTurnsIfNeeded()` loops (up to 50 iterations) and executes `AIPlayer::decideAction` for any bot whose turn it is. This runs synchronously within the WS message handler thread, blocking further incoming messages during bot computation. The 50-iteration cap prevents an infinite loop if the game state is inconsistent.
+After every human action, `Application::runBotTurnsIfNeeded()` loops (up to 1000 iterations) and executes `AIPlayer::decideAction` for any bot whose turn it is. Bots do not sleep on the server; each move is broadcast immediately and the browser shows queued updates about 0.8 s apart. A rejected bot action is logged with its reason. Game actions identify the player only by the WebSocket session bound at JOIN; the `playerId` field of other messages is ignored. All handlers that touch game state (WS and HTTP) run under one `actionMutex_`.
 
 ### 9.4 Disconnect handling
 
-When a WebSocket connection drops, the `DisconnectionHandler` registered in `setupWebSocketHandlers` calls `leaveGame(gameId, playerId)`. This removes the player, broadcasts `PLAYER_LEFT`, and deletes the game if no humans remain. Because the handler fires before `destroySession`, the session's gameId and playerId are still readable.
+When a WebSocket connection drops, the `DisconnectionHandler` registered in `setupWebSocketHandlers` calls `leaveGame(gameId, playerId)` only while the game is still in the lobby. In a running game the seat is kept, and the client's automatic re-JOIN with the same playerId reattaches it. Games idle for 30 minutes (any phase) are removed whenever a new game is created. Because the handler fires before `destroySession`, the session's gameId and playerId are still readable.
 
 ---
 
@@ -336,11 +331,11 @@ Cards in the player's hand support:
 
 ### 10.3 Whot card suit selection
 
-When a Whot card (value 20) is played, the UI shows a suit-choice modal. The player selects a suit; the client sends `CHOOSE_SUIT` with the selection. The game engine's `handleSuitChoice` sets `demandedSuit` on the game state, which is then broadcast to all players.
+When a Whot card (value 20) is played, the UI shows a suit-choice modal. The chosen suit is sent as `chosenSuit` inside the `PLAY_CARD` payload, and `executeSpecialCard` sets `demandedSuit` on the game state.
 
 ### 10.4 Turn timer
 
-`document.getElementById('turn-timer')` is updated from `gameState.turnTimeRemaining` in the `GAME_STATE_UPDATE` handler. The server's `TurnManager` calculates `getRemainingTime()` based on `steady_clock` elapsed since `startTurn()`.
+Not implemented: the server sends no turn time and does not enforce a time limit.
 
 ### 10.5 Responsive layout
 

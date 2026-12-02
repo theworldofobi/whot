@@ -40,15 +40,14 @@ void GameEngine::startNewRound() {
         auto first = state_->getDeck().draw();
         if (first) state_->setCallCard(std::move(first));
     }
-    if (turnManager_) turnManager_->startTurn();
-    emitEvent("round_started", state_->toJson());
 }
 
 ActionResult GameEngine::processAction(const GameAction& action) {
-    if (!isValidAction(action)) {
+    std::string err = actionError(action);
+    if (!err.empty()) {
         ActionResult r;
         r.success = false;
-        r.message = "Invalid action";
+        r.message = err;
         return r;
     }
     switch (action.type) {
@@ -56,7 +55,6 @@ ActionResult GameEngine::processAction(const GameAction& action) {
         case ActionType::DRAW_CARD: return handleDrawCard(action);
         case ActionType::DECLARE_LAST_CARD:
         case ActionType::DECLARE_CHECK_UP: return handleDeclaration(action);
-        case ActionType::CHOOSE_SUIT: return handleSuitChoice(action);
         default: {
             ActionResult r; r.success = false; r.message = "Unhandled action"; return r;
         }
@@ -65,38 +63,37 @@ ActionResult GameEngine::processAction(const GameAction& action) {
 
 void GameEngine::endGame() {
     if (state_) state_->endGame();
-    emitEvent("game_ended", state_ ? state_->toJson() : "{}");
 }
 
 GameState* GameEngine::getState() { return state_.get(); }
 const GameState* GameEngine::getState() const { return state_.get(); }
 
-void GameEngine::registerEventCallback(const std::string& eventType, GameEventCallback callback) {
-    eventCallbacks_[eventType].push_back(std::move(callback));
-}
-
-void GameEngine::unregisterEventCallback(const std::string& eventType) {
-    eventCallbacks_.erase(eventType);
-}
-
 bool GameEngine::isValidAction(const GameAction& action) const {
-    if (!state_ || !turnManager_) return false;
-    if (action.playerId != turnManager_->getCurrentPlayerId()) return false;
+    return actionError(action).empty();
+}
+
+std::string GameEngine::actionError(const GameAction& action) const {
+    if (!state_ || !turnManager_) return "Game not running";
+    if (state_->getPhase() != GamePhase::IN_PROGRESS) return "Game not in progress";
+    if (action.playerId != turnManager_->getCurrentPlayerId()) return "Not your turn";
     switch (action.type) {
         case ActionType::PLAY_CARD: {
-            if (!action.cardIndex.has_value()) return false;
             core::Player* p = state_->getPlayer(action.playerId);
-            if (!p || action.cardIndex.value() >= p->getHand().size()) return false;
-            return validateCardPlay(p, p->getHand().getCard(action.cardIndex.value()));
+            if (!p || !action.cardIndex.has_value() || action.cardIndex.value() >= p->getHand().size())
+                return "No card selected";
+            if (validateCardPlay(p, p->getHand().getCard(action.cardIndex.value()))) return "";
+            const core::Card* call = state_->getCallCard();
+            if (state_->getActivePickCount() > 0 && call)
+                return "Must play a " + std::to_string(call->getNumericValue()) + " or draw";
+            if (state_->getDemandedSuit().has_value())
+                return "Must play " + core::suitToString(state_->getDemandedSuit().value()) + " or a Whot";
+            return "That card doesn't match";
         }
         case ActionType::DRAW_CARD:
-            return ruleEngine_->mustDrawCard(*state_, *state_->getCurrentPlayer());
         case ActionType::DECLARE_LAST_CARD:
         case ActionType::DECLARE_CHECK_UP:
-            return true;
-        case ActionType::CHOOSE_SUIT:
-            return action.chosenSuit.has_value();
-        default: return false;
+            return "";
+        default: return "Unknown action";
     }
 }
 
@@ -112,8 +109,7 @@ std::vector<ActionType> GameEngine::getValidActionsForCurrentPlayer() const {
         }
     }
     if (canPlay) out.push_back(ActionType::PLAY_CARD);
-    if (ruleEngine_->mustDrawCard(*state_, *p))
-        out.push_back(ActionType::DRAW_CARD);
+    out.push_back(ActionType::DRAW_CARD);
     if (ruleEngine_->requiresLastCardDeclaration(*p))
         out.push_back(ActionType::DECLARE_LAST_CARD);
     if (ruleEngine_->requiresCheckUpDeclaration(*p))
@@ -155,8 +151,6 @@ ActionResult GameEngine::handlePlayCard(const GameAction& action) {
 
     r.affectedPlayerIds.push_back(action.playerId);
     r.success = true;
-    r.newStateJson = state_->toJson();
-    emitEvent("card_played", r.newStateJson);
 
     if (state_->checkRoundEnd()) {
         auto winnerId = state_->getWinnerId();
@@ -171,8 +165,7 @@ ActionResult GameEngine::handlePlayCard(const GameAction& action) {
             }
         }
         state_->endRound();
-        emitEvent("round_ended", state_->toJson());
-    } else if (!turnManager_->canPlayAgain()) {
+    } else if (card.getSpecialAbility() != core::SpecialAbility::HOLD_ON) {
         turnManager_->endTurn();
     }
 
@@ -194,9 +187,7 @@ ActionResult GameEngine::handleDrawCard(const GameAction& action) {
     state_->resetActivePickCount();
     r.success = true;
     r.affectedPlayerIds.push_back(action.playerId);
-    r.newStateJson = state_->toJson();
     turnManager_->endTurn();
-    emitEvent("card_drawn", r.newStateJson);
     return r;
 }
 
@@ -208,29 +199,7 @@ ActionResult GameEngine::handleDeclaration(const GameAction& action) {
         if (action.type == ActionType::DECLARE_LAST_CARD) p->setSaidLastCard(true);
         if (action.type == ActionType::DECLARE_CHECK_UP) p->setSaidCheckUp(true);
     }
-    r.newStateJson = state_ ? state_->toJson() : "{}";
     return r;
-}
-
-ActionResult GameEngine::handleSuitChoice(const GameAction& action) {
-    ActionResult r;
-    r.success = false;
-    if (!action.chosenSuit.has_value()) return r;
-    if (state_) state_->setDemandedSuit(action.chosenSuit.value());
-    if (action.chosenDirection.has_value() && state_ && state_->getConfig().allowDirectionChange)
-        state_->reverseDirection();
-    r.success = true;
-    r.newStateJson = state_ ? state_->toJson() : "{}";
-    return r;
-}
-
-void GameEngine::emitEvent(const std::string& eventType, const std::string& eventData) {
-    auto it = eventCallbacks_.find(eventType);
-    if (it != eventCallbacks_.end())
-        for (const auto& cb : it->second) cb(eventType, eventData);
-    it = eventCallbacks_.find("*");
-    if (it != eventCallbacks_.end())
-        for (const auto& cb : it->second) cb(eventType, eventData);
 }
 
 void GameEngine::executeSpecialCard(const core::Card& card, core::Player* player,
@@ -239,11 +208,7 @@ void GameEngine::executeSpecialCard(const core::Card& card, core::Player* player
     core::SpecialAbility ab = card.getSpecialAbility();
     core::CardValue val = card.getValue();
 
-    if (ab == core::SpecialAbility::HOLD_ON) {
-        if (turnManager_) turnManager_->enableMultipleActions();
-        if (state_) state_->skipNextPlayer();
-        return;
-    }
+    if (ab == core::SpecialAbility::HOLD_ON) return;  // same player goes again: handlePlayCard skips endTurn
     if (ab == core::SpecialAbility::PICK_TWO) {
         state_->setActivePickCount(state_->getActivePickCount() + 2);
         return;
@@ -279,11 +244,6 @@ bool GameEngine::validateCardPlay(const core::Player* player, const core::Card& 
     const core::Card* call = state_->getCallCard();
     if (!call) return false;
     return ruleEngine_->canPlayCard(*state_, *player, card);
-}
-
-bool GameEngine::validateTurnTiming(const core::Player* player) const {
-    if (!player || !ruleEngine_->enforceTurnTimer()) return true;
-    return !player->hasExceededTurnTime(ruleEngine_->getTurnTimeLimit());
 }
 
 } // namespace whot::game

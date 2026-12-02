@@ -19,6 +19,7 @@ public:
     
     size_t size() const;
     bool isEmpty() const;
+    void clear() { cards_.clear(); }
     bool hasCard(const Card& card) const;
     const Card& getCard(size_t index) const;
     

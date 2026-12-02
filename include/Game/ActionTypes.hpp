@@ -31,7 +31,6 @@ struct ActionResult {
     bool success;
     std::string message;
     std::vector<std::string> affectedPlayerIds;
-    std::string newStateJson;
 };
 
 } // namespace whot::game

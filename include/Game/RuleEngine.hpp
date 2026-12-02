@@ -36,13 +36,6 @@ public:
                      const core::Card& card) const;
     
     /**
-     * Check if player must draw a card
-     * True if: no playable cards OR under attack and cannot defend
-     */
-    bool mustDrawCard(const GameState& state,
-                      const core::Player& player) const;
-    
-    /**
      * Calculate how many cards player must draw
      * Accounts for: active pick chains (2s and 5s)
      */
@@ -61,13 +54,6 @@ public:
                               const core::Player& player,
                               const core::Card& attackCard) const;
     
-    /**
-     * Validate double-decking move
-     * All cards must have same number, first must match call card
-     */
-    bool canDoubleDesk(const GameState& state,
-                       const core::Player& player,
-                       const std::vector<const core::Card*>& cards) const;
     
     // ========================================
     // Declaration Validation

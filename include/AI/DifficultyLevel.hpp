@@ -16,15 +16,11 @@ class DifficultyConfig {
 public:
     static std::unique_ptr<Strategy> createStrategy(DifficultyLevel level);
     
-    static int getThinkingDelay(DifficultyLevel level);
-    static double getRandomnessFactor(DifficultyLevel level);
     static bool shouldMakeMistakes(DifficultyLevel level);
     static double getMistakeProbability(DifficultyLevel level);
     
 private:
     struct Config {
-        int thinkingDelayMs;
-        double randomnessFactor;
         double mistakeProbability;
     };
     

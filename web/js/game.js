@@ -12,6 +12,8 @@ class WhotGameClient {
         this.sessionMode = null; // "human-host" | "human-join" | "bots"
         this.reconnectAttempts = 0;
         this.maxReconnectDelayMs = 30000;
+        this.stateQueue = [];
+        this.draining = false;
         if (typeof window !== 'undefined') window.whotClient = this;
         this.initializeEventListeners();
     }
@@ -137,7 +139,8 @@ class WhotGameClient {
     handleMessage(message) {
         switch(message.type) {
             case 200: // GAME_STATE_UPDATE
-                this.updateGameState(message);
+                this.stateQueue.push(message);
+                if (!this.draining) this.drainStates();
                 break;
             case 201: // PLAYER_JOINED
                 this.handlePlayerJoined(message);
@@ -157,6 +160,23 @@ class WhotGameClient {
         }
     }
     
+    // The server sends one update per bot move with no delay; show them ~0.8s apart
+    // so players can follow what each bot played.
+    drainStates() {
+        const next = this.stateQueue.shift();
+        if (!next) { this.draining = false; return; }
+        this.draining = true;
+        this.updateGameState(next);
+        setTimeout(() => this.drainStates(), this.stateQueue.length ? 800 : 0);
+    }
+
+    isMyTurn() {
+        const s = this.gameState;
+        if (!s || s.phase !== 2 || !Array.isArray(s.players)) return false;
+        const cur = s.players[s.currentPlayerIndex];
+        return !!cur && cur.id === this.playerId;
+    }
+
     sendMessage(type, payload) {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
             const message = {
@@ -324,7 +344,7 @@ class WhotGameClient {
 
     playCard(cardIndex) {
         if (!this.gameState || !this.gameState.players) return;
-        if (this.gameState.phase !== 2) return; // only in IN_PROGRESS
+        if (!this.isMyTurn()) return;
         const me = this.gameState.players.find(p => p.id === this.playerId);
         if (!me || !me.hand) return;
         const hand = Array.isArray(me.hand) ? me.hand : (me.hand.cards || []);
@@ -364,6 +384,7 @@ class WhotGameClient {
     }
     
     drawCard() {
+        if (!this.isMyTurn()) return;
         this.sendMessage(103, {}); // DRAW_CARD
     }
     
@@ -436,8 +457,10 @@ class WhotGameClient {
 
         const drawBtn = document.getElementById('draw-card');
         const declareBtn = document.getElementById('declare-last');
-        if (drawBtn) drawBtn.disabled = !inProgress;
-        if (declareBtn) declareBtn.disabled = !inProgress;
+        const myTurn = this.isMyTurn();
+        if (drawBtn) drawBtn.disabled = !myTurn;
+        if (declareBtn) declareBtn.disabled = !myTurn;
+        if (handArea) handArea.classList.toggle('not-my-turn', inProgress && !myTurn);
 
         this.updateTurnPopup(inProgress);
         this.updatePhaseLabel(phase);
@@ -819,6 +842,7 @@ class WhotGameClient {
         this.gameId = null;
         this.playerId = null;
         this.gameState = null;
+        this.stateQueue = [];
         this.gameCode = null;
         this.sessionMode = null;
         this.pendingAutoStartBots = false;

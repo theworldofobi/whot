@@ -11,6 +11,8 @@
 #include <map>
 #include <string>
 #include <chrono>
+#include <mutex>
+#include <utility>
 
 namespace whot {
 
@@ -70,6 +72,9 @@ private:
     std::map<std::string, std::unique_ptr<game::GameEngine>> activeGames_;
     std::map<std::string, std::chrono::steady_clock::time_point> gameActivity_;
     mutable std::mutex gamesMutex_;
+    // Serialises every handler that reads or changes game state (WS thread + HTTP threads).
+    // Recursive: a failed send inside a handler can re-enter the disconnect handler.
+    std::recursive_mutex actionMutex_;
     
     // Initialization helpers
     void setupWebSocketHandlers();
@@ -90,6 +95,8 @@ private:
     // Utility
     void touchGameActivity(const std::string& gameId);
     void broadcastGameState(const std::string& gameId);
+    void afterAction(const std::string& gameId, game::GameEngine& engine);
+    std::pair<std::string, std::string> sessionIdentity(const std::string& sessionId);
     void cleanupInactiveGames();
 
     // HTTP API handlers (used by HttpServer routes)
@@ -99,7 +106,6 @@ private:
     network::HttpResponse handleJoinGameHttp(const std::string& gameId,
                                              const network::HttpRequest& request);
     network::HttpResponse handleJoinByCode(const network::HttpRequest& request);
-    network::HttpResponse handleCleanupStaleLobbies(const network::HttpRequest& request);
     network::HttpResponse handleLeaderboard(const network::HttpRequest& request);
 };
 
