@@ -1,0 +1,8 @@
+build/
+.git/
+.cache/
+.vscode/
+logs/
+notes/
+*.db
+.DS_Store
